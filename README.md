@@ -16,12 +16,13 @@ Tras tres intentos fallidos para un mismo nombre de usuario, el acceso queda blo
 ## Etapas
 
 - [x] Estructura común adaptable, navegación por perfil, login y cierre de sesión.
-- [x] Alta, edición, activación y eliminación de productos (perfil administrador).
+- [x] Alta, edición, habilitación y deshabilitación de productos (perfil administrador).
 - [ ] Procesamiento de pedidos (perfil administrador).
-- [ ] Ingreso y consulta de pedidos (perfil usuario).
+- [x] Ingreso, guardado, consulta, edición y eliminación de pedidos (perfil usuario).
 - [ ] Evidencias de pruebas y documentación completa de la evaluación.
 
 La implementación se irá completando en entregas pequeñas conforme a los RIU y la pauta de Evaluación 3.
+
 
 
 
