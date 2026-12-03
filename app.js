@@ -26,6 +26,8 @@
   let selectedOrderId = null;
   let editingOrderId = null;
   let orderNotice = '';
+  let processingDecision = '';
+  let processingDestination = '';
 
   let session = readSession();
   let route = session ? 'home' : 'login';
@@ -137,7 +139,7 @@
     if (target === 'login') return !session;
     if (!session) return false;
     if (target === 'home') return true;
-    if (session.role === 'admin') return ['products', 'processing'].includes(target);
+    if (session.role === 'admin') return ['products', 'processing', 'approval'].includes(target);
     return ['orders-new', 'orders-list'].includes(target);
   }
 
@@ -156,6 +158,12 @@
     if (target === 'orders-new' && !editingOrderId) {
       orderRows = Array.from({ length: 5 }, () => ({ productId: '', quantity: '', unitPrice: 0 }));
       orderDraft = {};
+      orderNotice = '';
+    }
+    if (target === 'processing') {
+      selectedOrderId = null;
+      processingDecision = '';
+      processingDestination = '';
       orderNotice = '';
     }
     route = target;
@@ -479,13 +487,63 @@
       </section>`;
   }
 
-  function placeholderPage() {
-    return `<section aria-labelledby="page-title"><div class="page-intro"><h1 id="page-title" tabindex="-1">Procesamiento de Pedido</h1><p>Revisa y registra la aprobación de los pedidos ingresados.</p></div><div class="panel"><p class="muted">El módulo de procesamiento se completará en la siguiente etapa.</p></div></section>`;
+  function processingPage() {
+    const pendingOrders = orders.filter((item) => !item.status || item.status === 'Ingresado');
+    const processedOrders = orders.filter((item) => item.status && item.status !== 'Ingresado');
+    const rows = (items, emptyMessage) => items.length ? items.slice().reverse().map((item) => `
+      <tr>
+        <td class="check-cell"><input type="radio" name="selected-processing-order" aria-label="Seleccionar pedido ${escapeHtml(item.id)}" value="${escapeHtml(item.id)}"${selectedOrderId === item.id ? ' checked' : ''}></td>
+        <td>${escapeHtml(item.id)}</td><td>${escapeHtml(item.customer.name)}</td><td>${escapeHtml(item.customer.email)}</td>
+        <td class="money">${money(item.total)}</td><td><span class="status ${item.status === 'Procesado' ? 'status-processing' : 'status-pending'}">${escapeHtml(item.status || 'Ingresado')}</span></td>
+      </tr>`).join('') : `<tr><td colspan="6" class="empty-state">${emptyMessage}</td></tr>`;
+    return `
+      <section aria-labelledby="page-title">
+        <div class="page-intro"><h1 id="page-title" tabindex="-1">Procesamiento de pedidos</h1><p>Revisa los pedidos recibidos, registra el visto bueno y define a qué área se envían.</p></div>
+        ${orderNotice ? `<div class="notice notice-success" role="status">${escapeHtml(orderNotice)}</div>` : ''}
+        <section class="panel" aria-labelledby="pending-orders-title">
+          <div class="panel-heading"><div><h2 id="pending-orders-title">Pedidos por revisar</h2><p class="muted">${pendingOrders.length} pedido(s) pendiente(s).</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Seleccionar</th><th scope="col">Número pedido</th><th scope="col">Cliente</th><th scope="col">Correo</th><th scope="col">Total</th><th scope="col">Estado</th></tr></thead><tbody>${rows(pendingOrders, 'No hay pedidos pendientes de procesamiento.')}</tbody></table></div>
+          <div class="button-row"><button type="button" class="button" data-action="process-order"${selectedOrderId && pendingOrders.some((item) => item.id === selectedOrderId) ? '' : ' disabled'}>Procesar pedido</button></div>
+        </section>
+        <section class="panel" aria-labelledby="processed-orders-title"><div class="panel-heading"><div><h2 id="processed-orders-title">Pedidos procesados</h2><p class="muted">Historial de vistos buenos registrados.</p></div></div>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Número pedido</th><th scope="col">Cliente</th><th scope="col">Estado</th><th scope="col">Visto bueno</th><th scope="col">Enviar a</th></tr></thead><tbody>${processedOrders.length ? processedOrders.slice().reverse().map((item) => `<tr><td>${escapeHtml(item.id)}</td><td>${escapeHtml(item.customer.name)}</td><td><span class="status status-processing">${escapeHtml(item.status)}</span></td><td>${escapeHtml(item.approval || '—')}</td><td>${escapeHtml(item.destination || '—')}</td></tr>`).join('') : '<tr><td colspan="5" class="empty-state">Aún no hay pedidos procesados.</td></tr>'}</tbody></table></div>
+        </section>
+      </section>`;
+  }
+
+  function approvalPage() {
+    const order = orders.find((item) => item.id === selectedOrderId);
+    if (!order || (order.status && order.status !== 'Ingresado')) {
+      route = 'processing';
+      return processingPage();
+    }
+    const detailRows = order.items.map((item) => `<tr><td>${item.quantity}</td><td>${escapeHtml(item.productName)}</td><td class="money">${money(item.unitPrice)}</td><td class="money">${money(item.quantity * item.unitPrice)}</td></tr>`).join('');
+    return `
+      <section aria-labelledby="page-title">
+        <div class="page-intro"><h1 id="page-title" tabindex="-1">Visto bueno del pedido</h1><p>Revisa los datos y el detalle antes de registrar el procesamiento.</p></div>
+        <form id="processing-form" class="panel" novalidate>
+          <div class="panel-heading"><div><h2>Pedido ${escapeHtml(order.id)}</h2><p class="muted">Los datos del cliente y del pedido se muestran solo para consulta.</p></div><span class="status status-pending">Pendiente</span></div>
+          <section aria-labelledby="customer-review-title"><h2 id="customer-review-title">Datos del cliente</h2><div class="grid">
+            <div class="field"><label for="review-name">Nombre completo</label><input id="review-name" value="${escapeHtml(order.customer.name)}" readonly></div>
+            <div class="field"><label for="review-run">RUN</label><input id="review-run" value="${escapeHtml(order.customer.run)}" readonly></div>
+            <div class="field"><label for="review-phone">Teléfono</label><input id="review-phone" value="${escapeHtml(order.customer.phone)}" readonly></div>
+            <div class="field"><label for="review-email">Correo electrónico</label><input id="review-email" value="${escapeHtml(order.customer.email)}" readonly></div>
+            <div class="field"><label for="review-address">Dirección</label><input id="review-address" value="${escapeHtml(order.customer.address)}" readonly></div>
+            <div class="field"><label for="review-total">Total del pedido</label><input id="review-total" value="${money(order.total)}" readonly></div>
+          </div></section>
+          <section aria-labelledby="review-items-title"><h2 id="review-items-title">Detalle de productos</h2><div class="table-wrap"><table><thead><tr><th scope="col">Cantidad</th><th scope="col">Producto</th><th scope="col">Valor unitario</th><th scope="col">Valor venta</th></tr></thead><tbody>${detailRows}</tbody></table></div></section>
+          <div class="grid" style="margin-top:20px">
+            <div class="field"><label for="processing-approval">Visto bueno <span class="required-mark">*</span></label><select id="processing-approval" name="approval" required><option value="">Seleccione una opción</option><option value="Sí"${processingDecision === 'Sí' ? ' selected' : ''}>Sí</option><option value="No"${processingDecision === 'No' ? ' selected' : ''}>No</option><option value="Pendiente"${processingDecision === 'Pendiente' ? ' selected' : ''}>Pendiente</option></select></div>
+            <div class="field"><label for="processing-destination">Enviar a <span class="required-mark">*</span></label><select id="processing-destination" name="destination"${processingDecision ? '' : ' disabled'} required><option value="">Seleccione un destino</option><option value="Producción"${processingDestination === 'Producción' ? ' selected' : ''}>Producción</option><option value="Bodega"${processingDestination === 'Bodega' ? ' selected' : ''}>Bodega</option></select></div>
+          </div>
+          <div class="button-row"><button type="button" class="button button-secondary" data-action="back-processing">Volver al listado</button><span class="button-spacer"></span><button type="submit" class="button button-success"${processingDecision && processingDestination ? '' : ' disabled'}>Registrar procesamiento</button><span class="muted">Selecciona el visto bueno y el destino para continuar.</span></div>
+        </form>
+      </section>`;
   }
 
   function render() {
     if (!canOpen(route)) route = session ? 'home' : 'login';
-    let body = route === 'login' ? loginPage() : route === 'home' ? homePage() : route === 'products' ? productsPage() : route === 'orders-new' ? orderPage() : route === 'orders-list' ? ordersPage() : placeholderPage();
+    let body = route === 'login' ? loginPage() : route === 'home' ? homePage() : route === 'products' ? productsPage() : route === 'orders-new' ? orderPage() : route === 'orders-list' ? ordersPage() : route === 'approval' ? approvalPage() : processingPage();
     app.innerHTML = `${header()}<main id="main-content" tabindex="-1">${body}</main>${footer()}`;
   }
 
@@ -498,12 +556,57 @@
     }
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'logout') logOut();
+    if (action === 'process-order') {
+      const order = orders.find((item) => item.id === selectedOrderId && (!item.status || item.status === 'Ingresado'));
+      if (!order) {
+        orderNotice = 'Selecciona un pedido pendiente antes de procesarlo.';
+        render();
+        return;
+      }
+      processingDecision = '';
+      processingDestination = '';
+      route = 'approval';
+      render();
+      document.querySelector('#page-title')?.focus();
+      return;
+    }
   });
 
   app.addEventListener('submit', (event) => {
     if (event.target.id === 'order-form') {
       event.preventDefault();
       saveOrder(new FormData(event.target));
+      return;
+    }
+    if (event.target.id === 'processing-form') {
+      event.preventDefault();
+      if (!processingDecision || !processingDestination) {
+        orderNotice = 'Selecciona el visto bueno y el destino antes de registrar el procesamiento.';
+        render();
+        return;
+      }
+      const order = orders.find((item) => item.id === selectedOrderId);
+      if (!order) {
+        route = 'processing';
+        orderNotice = 'El pedido seleccionado ya no está disponible.';
+        render();
+        return;
+      }
+      const destination = processingDestination;
+      orders = orders.map((item) => item.id === order.id ? {
+        ...item,
+        status: 'Procesado',
+        approval: processingDecision,
+        destination,
+        processedAt: new Date().toISOString()
+      } : item);
+      saveOrders();
+      selectedOrderId = null;
+      processingDecision = '';
+      processingDestination = '';
+      orderNotice = `Pedido ${order.id} procesado y enviado a ${destination}.`;
+      route = 'processing';
+      render();
       return;
     }
     if (event.target.id === 'product-form') {
@@ -604,6 +707,22 @@
   app.addEventListener('change', (event) => {
     if (event.target.name === 'selected-order') {
       selectedOrderId = event.target.value;
+      render();
+      return;
+    }
+    if (event.target.name === 'selected-processing-order') {
+      selectedOrderId = event.target.value;
+      render();
+      return;
+    }
+    if (event.target.name === 'approval') {
+      processingDecision = event.target.value;
+      processingDestination = '';
+      render();
+      return;
+    }
+    if (event.target.name === 'destination') {
+      processingDestination = event.target.value;
       render();
       return;
     }

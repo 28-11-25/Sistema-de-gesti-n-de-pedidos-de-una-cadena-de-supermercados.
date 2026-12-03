@@ -1,6 +1,6 @@
 # SuperGestión — Evaluación 3
 
-Primera entrega incremental del sistema de gestión de pedidos. Esta etapa prepara la estructura compartida, el inicio de sesión y el acceso según perfil.
+Prototipo funcional para la Evaluación 3 del sistema de gestión de pedidos. Incluye acceso por perfil, inventario y el ciclo de ingreso y revisión de pedidos.
 
 ## Cómo abrir
 
@@ -17,11 +17,11 @@ Tras tres intentos fallidos para un mismo nombre de usuario, el acceso queda blo
 
 - [x] Estructura común adaptable, navegación por perfil, login y cierre de sesión.
 - [x] Alta, edición, habilitación y deshabilitación de productos (perfil administrador).
-- [ ] Procesamiento de pedidos (perfil administrador).
+- [x] Revisión de pedidos pendientes, registro de visto bueno y derivación a Producción o Bodega (perfil administrador).
 - [x] Ingreso, guardado, consulta, edición y eliminación de pedidos (perfil usuario).
 - [ ] Evidencias de pruebas y documentación completa de la evaluación.
 
-La implementación se irá completando en entregas pequeñas conforme a los RIU y la pauta de Evaluación 3.
+Los datos se guardan en el almacenamiento local del navegador donde se utiliza el prototipo. Para probar el procesamiento, ingresa un pedido con el perfil de usuario, cierra sesión, entra como administrador y abre “Procesamiento de pedidos”. Al registrar el visto bueno y el destino, el pedido pasa al historial de procesados.
 
 
 
