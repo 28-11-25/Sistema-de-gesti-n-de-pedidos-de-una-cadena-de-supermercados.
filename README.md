@@ -19,9 +19,10 @@ Tras tres intentos fallidos para un mismo nombre de usuario, el acceso queda blo
 - [x] Alta, edición, habilitación y deshabilitación de productos (perfil administrador).
 - [x] Revisión de pedidos pendientes, registro de visto bueno y derivación a Producción o Bodega (perfil administrador).
 - [x] Ingreso, guardado, consulta, edición y eliminación de pedidos (perfil usuario).
-- [ ] Evidencias de pruebas y documentación completa de la evaluación.
+- [x] Búsqueda de productos por nombre, validación de pedido, total automático y borrado confirmado.
+- [x] Selección de producto para editar o eliminar desde el inventario, con reglas de estado y precio.
 
-Los datos se guardan en el almacenamiento local del navegador donde se utiliza el prototipo. Para probar el procesamiento, ingresa un pedido con el perfil de usuario, cierra sesión, entra como administrador y abre “Procesamiento de pedidos”. Al registrar el visto bueno y el destino, el pedido pasa al historial de procesados.
+Los datos se guardan en el almacenamiento local del navegador donde se utiliza el prototipo. Cada navegador mantiene su propio catálogo y sus pedidos. Para probar el procesamiento, ingresa un pedido con el perfil de usuario, cierra sesión, entra como administrador y abre “Procesamiento de Pedido”. Al registrar el visto bueno y el destino, el pedido pasa al historial de procesados.
 
 
 

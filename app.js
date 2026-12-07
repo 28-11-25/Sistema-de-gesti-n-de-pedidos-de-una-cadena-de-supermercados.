@@ -24,8 +24,12 @@
   let orderRows = [];
   let orderDraft = null;
   let selectedOrderId = null;
+  let selectedProductId = null;
+  let editingProductId = null;
+  let productNotice = '';
   let editingOrderId = null;
   let orderNotice = '';
+  let orderFieldErrors = {};
   let processingDecision = '';
   let processingDestination = '';
 
@@ -95,6 +99,15 @@
     return Boolean(item?.enabled) && Number(item.stock) > 0;
   }
 
+  function productIsInOrders(productId) {
+    return orders.some((order) => order.items?.some((item) => item.productId === productId));
+  }
+
+  function nextProductId() {
+    const numbers = products.map((item) => Number(String(item.id).replace(/\D/g, '')) || 0);
+    return `P${String(Math.max(0, ...numbers) + 1).padStart(3, '0')}`;
+  }
+
   function money(value) {
     return `$${Number(value || 0).toLocaleString('es-CL')}`;
   }
@@ -122,7 +135,28 @@
     if (cells[0]) cells[0].textContent = money(price);
     if (cells[1]) cells[1].textContent = money(lineTotal(row));
     const total = document.querySelector('#order-total');
-    if (total) total.textContent = money(orderTotal());
+    if (total) total.value = money(orderTotal());
+  }
+
+  function updateProductSearchResults(index) {
+    const row = orderRows[index];
+    const list = document.querySelector(`[data-product-results="${index}"]`);
+    if (!row || !list) return;
+    const query = String(row.search || '').trim();
+    if (query.length < 3) {
+      list.hidden = true;
+      list.innerHTML = '';
+      return;
+    }
+    const matches = products.filter((item) => productCanBeOrdered(item) && item.name.toLocaleLowerCase('es').includes(query.toLocaleLowerCase('es')));
+    list.innerHTML = matches.length
+      ? matches.map((item) => `<button type="button" role="option" data-product-choice="${escapeHtml(item.id)}" data-row-index="${index}">${escapeHtml(item.name)} <span class="muted">${money(item.price)} · stock ${Number(item.stock)}</span></button>`).join('')
+      : '<p>No hay productos habilitados que coincidan con esa búsqueda.</p>';
+    list.hidden = false;
+  }
+
+  function productFieldError(name) {
+    return orderFieldErrors[name] ? ' class="invalid-field" aria-invalid="true"' : '';
   }
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -156,9 +190,10 @@
       return;
     }
     if (target === 'orders-new' && !editingOrderId) {
-      orderRows = Array.from({ length: 5 }, () => ({ productId: '', quantity: '', unitPrice: 0 }));
+      orderRows = Array.from({ length: 5 }, () => ({ productId: '', quantity: '', unitPrice: 0, search: '' }));
       orderDraft = {};
       orderNotice = '';
+      orderFieldErrors = {};
     }
     if (target === 'processing') {
       selectedOrderId = null;
@@ -250,25 +285,29 @@
     const runOk = /^\d{1,2}\.\d{3}\.\d{3}-[\dK]$/.test(customer.run);
     const phoneOk = /^\+56\d{9}$/.test(customer.phone);
     const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email);
+    const nameOk = /^[\p{L}][\p{L}\s.'’-]{0,254}$/u.test(customer.name);
     const chosenRows = orderRows.filter((row) => row.productId || row.quantity !== '');
+    orderFieldErrors = {};
+    if (!customer.name || !nameOk) orderFieldErrors.fullname = 'Escribe un nombre válido.';
+    if (!customer.run || !runOk) orderFieldErrors.run = 'Usa el formato 12.345.678-K.';
+    if (!customer.phone || !phoneOk) orderFieldErrors.phone = 'Usa el formato +56987654321.';
+    if (!customer.email || !emailOk) orderFieldErrors.email = 'Escribe un correo válido.';
+    if (!customer.address) orderFieldErrors.address = 'Completa la dirección.';
+    if (!chosenRows.length) orderFieldErrors.detail = 'Agrega al menos un producto.';
 
-    if (Object.values(customer).some((value) => !value) || !runOk || !phoneOk || !emailOk || !chosenRows.length) {
-      orderNotice = 'Revisa los datos obligatorios, el RUN, el teléfono, el correo y el detalle del pedido.';
-      render();
-      return;
-    }
-
-    const invalidLine = chosenRows.find((row) => {
+    chosenRows.forEach((row) => {
+      const index = orderRows.indexOf(row);
       const product = lineProduct(row);
       const quantity = Number(row.quantity);
-      return !productCanBeOrdered(product) || !Number.isInteger(quantity) || quantity < 1 || quantity > 100 || quantity > Number(product.stock);
+      if (!product) orderFieldErrors[`product-${index}`] = 'Selecciona un producto de la lista.';
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) orderFieldErrors[`quantity-${index}`] = 'Ingresa una cantidad entre 1 y 100.';
+      if (product && quantity > Number(product.stock)) orderFieldErrors[`quantity-${index}`] = `El stock disponible es ${Number(product.stock)}.`;
+      if (product && !productCanBeOrdered(product)) orderFieldErrors[`product-${index}`] = 'Este producto ya no está habilitado.';
     });
-    if (invalidLine) {
-      const product = lineProduct(invalidLine);
-      orderNotice = product
-        ? `La cantidad solicitada para ${product.name} supera el stock disponible o el producto está deshabilitado.`
-        : 'Completa el producto y la cantidad de cada fila utilizada.';
+    if (Object.keys(orderFieldErrors).length) {
+      orderNotice = 'Revisa los datos marcados antes de guardar el pedido.';
       render();
+      window.alert(orderNotice);
       return;
     }
 
@@ -293,6 +332,7 @@
     selectedOrderId = null;
     orderRows = [];
     orderDraft = null;
+    orderFieldErrors = {};
     orderNotice = oldOrder ? 'Pedido guardado con los cambios.' : 'Pedido guardado correctamente.';
     route = 'orders-list';
     render();
@@ -303,9 +343,10 @@
     if (!order) return;
     editingOrderId = order.id;
     orderDraft = { ...order.customer };
-    orderRows = order.items.map((item) => ({ productId: item.productId, quantity: String(item.quantity), unitPrice: Number(item.unitPrice) }));
-    while (orderRows.length < 5) orderRows.push({ productId: '', quantity: '', unitPrice: 0 });
+    orderRows = order.items.map((item) => ({ productId: item.productId, quantity: String(item.quantity), unitPrice: Number(item.unitPrice), search: item.productName || '' }));
+    while (orderRows.length < 5) orderRows.push({ productId: '', quantity: '', unitPrice: 0, search: '' });
     orderNotice = '';
+    orderFieldErrors = {};
     route = 'orders-new';
     render();
   }
@@ -394,33 +435,38 @@
   function productsPage() {
     const rows = products.length ? products.map((item) => `
       <tr>
+        <td class="check-cell"><input type="radio" name="selected-product" aria-label="Seleccionar producto ${escapeHtml(item.id)}" value="${escapeHtml(item.id)}"${selectedProductId === item.id ? ' checked' : ''}></td>
         <td>${escapeHtml(item.id)}</td><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.category)}</td>
         <td class="money">$${Number(item.price).toLocaleString('es-CL')}</td><td>${Number(item.stock)}</td>
         <td><span class="status ${productCanBeOrdered(item) ? '' : 'status-off'}">${productCanBeOrdered(item) ? 'Habilitado' : 'Deshabilitado'}</span></td>
-        <td><button class="button button-secondary button-small" type="button" data-edit-product="${escapeHtml(item.id)}">Editar</button>
-        <button class="button button-danger button-small" type="button" data-delete-product="${escapeHtml(item.id)}">Eliminar</button></td>
       </tr>`).join('') : '<tr><td colspan="7" class="empty-state">No hay productos registrados.</td></tr>';
+    const editing = products.find((item) => item.id === editingProductId);
+    const used = editing && productIsInOrders(editing.id);
+    const enabled = editing ? productCanBeOrdered(editing) : true;
     return `
       <section aria-labelledby="page-title">
         <div class="page-intro"><h1 id="page-title" tabindex="-1">Productos</h1><p>Administra el catálogo y el inventario disponible para los pedidos.</p></div>
         <section class="panel" aria-labelledby="product-form-title">
-          <div class="panel-heading"><div><h2 id="product-form-title">Registrar producto</h2><p class="muted">Completa los datos obligatorios para guardar el producto.</p></div></div>
+          <div class="panel-heading"><div><h2 id="product-form-title">${editing ? `Editar producto ${escapeHtml(editing.id)}` : 'Registrar producto'}</h2><p class="muted">Completa los datos obligatorios para guardar el producto.</p></div></div>
           <form id="product-form">
-            <input type="hidden" name="id">
+            <input type="hidden" name="id" value="${escapeHtml(editing?.id || '')}">
             <div class="grid">
-              <div class="field"><label for="product-name">Nombre del producto *</label><input id="product-name" name="name" required maxlength="80"></div>
-              <div class="field"><label for="product-category">Categoría *</label><select id="product-category" name="category" required><option value="">Selecciona una categoría</option><option>Abarrotes</option><option>Lácteos</option><option>Frutas y verduras</option><option>Bebidas</option><option>Limpieza</option><option>Otros</option></select></div>
-              <div class="field"><label for="product-price">Precio unitario (CLP) *</label><input id="product-price" name="price" type="number" min="1" step="1" required></div>
-              <div class="field"><label for="product-stock">Stock disponible *</label><input id="product-stock" name="stock" type="number" min="0" step="1" required></div>
+              <div class="field"><label for="product-number">Número de producto</label><input id="product-number" value="${escapeHtml(editing?.id || nextProductId())}" readonly></div>
+              <div class="field"><label for="product-name">Nombre del producto *</label><input id="product-name" name="name" required maxlength="80" value="${escapeHtml(editing?.name || '')}"></div>
+              <div class="field"><label for="product-category">Categoría *</label><select id="product-category" name="category" required><option value="">Selecciona una categoría</option>${['Abarrotes','Lácteos','Frutas y verduras','Bebidas','Limpieza','Otros'].map((category) => `<option${editing?.category === category ? ' selected' : ''}>${category}</option>`).join('')}</select></div>
+              <div class="field"><label for="product-price">Precio unitario (CLP) *</label><input id="product-price" name="price" type="number" min="1" step="1" required value="${escapeHtml(editing?.price ?? '')}"${editing && (!enabled || used) ? ' disabled' : ''}></div>
+              <div class="field"><label for="product-stock">Stock disponible *</label><input id="product-stock" name="stock" type="number" min="0" step="1" required value="${escapeHtml(editing?.stock ?? '')}"></div>
             </div>
-            <div class="field"><label><input type="checkbox" name="enabled" checked> Habilitado para pedidos</label></div>
-            <div class="button-row"><button class="button" type="submit" id="product-submit">Guardar producto</button><button class="button button-secondary" type="reset" data-action="reset-product">Limpiar</button></div>
+            <div class="field"><label for="product-enabled">Estado</label><select id="product-enabled" name="enabled"${used ? ' disabled' : ''}><option value="true"${enabled ? ' selected' : ''}>Habilitado</option><option value="false"${!enabled ? ' selected' : ''}>Deshabilitado</option></select>${used ? '<span class="muted">El producto ya aparece en un pedido; su estado no se puede cambiar.</span>' : ''}${editing && !enabled ? '<span class="muted">Para cambiar el precio, habilita primero el producto.</span>' : ''}</div>
+            <div class="button-row"><button class="button" type="submit" id="product-submit">${editing ? 'Guardar cambios' : 'Guardar producto'}</button><button class="button button-secondary" type="button" data-action="new-product">Ingresar</button></div>
             <p id="product-feedback" class="notice" role="status" hidden></p>
+            ${productNotice ? `<p class="notice notice-success" role="status">${escapeHtml(productNotice)}</p>` : ''}
           </form>
         </section>
         <section class="panel" aria-labelledby="product-list-title">
           <div class="panel-heading"><div><h2 id="product-list-title">Inventario registrado</h2><p class="muted">${products.length} producto(s) en el catálogo.</p></div></div>
-          <div class="table-wrap"><table><thead><tr><th scope="col">Código</th><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Precio</th><th scope="col">Stock</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody>${rows}</tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th scope="col">Seleccionar</th><th scope="col">Número</th><th scope="col">Producto</th><th scope="col">Categoría</th><th scope="col">Precio</th><th scope="col">Stock</th><th scope="col">Estado</th></tr></thead><tbody>${rows}</tbody></table></div>
+          <div class="button-row"><button class="button button-secondary" type="button" data-action="edit-product"${selectedProductId ? '' : ' disabled'}>Editar</button><button class="button button-danger" type="button" data-action="delete-product"${selectedProductId ? '' : ' disabled'}>Eliminar</button></div>
         </section>
       </section>`;
   }
@@ -430,16 +476,9 @@
     const customer = orderDraft ?? editing?.customer ?? {};
     const rows = orderRows.map((row, index) => {
       const selectedProduct = lineProduct(row);
-      const choices = products.filter(productCanBeOrdered);
-      const selectedDisabled = selectedProduct && !productCanBeOrdered(selectedProduct);
-      const options = [
-        '<option value="">Selecciona un producto</option>',
-        ...(selectedDisabled ? [`<option value="${escapeHtml(selectedProduct.id)}" selected disabled>${escapeHtml(selectedProduct.name)} (Deshabilitado)</option>`] : []),
-        ...choices.map((item) => `<option value="${escapeHtml(item.id)}"${item.id === row.productId ? ' selected' : ''}>${escapeHtml(item.name)} — ${money(item.price)} · stock ${Number(item.stock)}</option>`)
-      ].join('');
       return `<tr data-order-row="${index}">
-        <td><label class="sr-only" for="order-quantity-${index}">Cantidad, fila ${index + 1}</label><input id="order-quantity-${index}" name="quantity" type="number" min="1" max="100" value="${escapeHtml(row.quantity || '')}" aria-label="Cantidad, fila ${index + 1}"></td>
-        <td><label class="sr-only" for="order-product-${index}">Producto, fila ${index + 1}</label><select id="order-product-${index}" name="productId" aria-label="Producto, fila ${index + 1}">${options}</select></td>
+        <td><label class="sr-only" for="order-quantity-${index}">Cantidad, fila ${index + 1}</label><input id="order-quantity-${index}" name="quantity" type="number" min="1" max="100" value="${escapeHtml(row.quantity || '')}"${productFieldError(`quantity-${index}`)} aria-label="Cantidad, fila ${index + 1}"></td>
+        <td><div class="product-search"><label class="sr-only" for="order-product-${index}">Buscar producto, fila ${index + 1}</label><input id="order-product-${index}" name="productSearch" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="product-results-${index}" placeholder="Escribe al menos tres letras" value="${escapeHtml(row.search || selectedProduct?.name || '')}"${productFieldError(`product-${index}`)} aria-label="Buscar producto, fila ${index + 1}"><div class="product-results" id="product-results-${index}" data-product-results="${index}" role="listbox" hidden></div></div></td>
         <td class="money" data-order-value>${money(row.unitPrice ?? selectedProduct?.price ?? 0)}</td><td class="money" data-order-value>${money(lineTotal(row))}</td>
       </tr>`;
     }).join('');
@@ -451,19 +490,20 @@
           <section class="panel" aria-labelledby="customer-title">
             <h2 id="customer-title">Datos del cliente</h2>
             <div class="grid">
-              <div class="field"><label for="order-fullname">Nombre completo *</label><input id="order-fullname" name="fullname" maxlength="255" required value="${escapeHtml(customer.name || '')}"></div>
-              <div class="field"><label for="order-run">RUN *</label><input id="order-run" name="run" placeholder="12.345.678-K" required value="${escapeHtml(customer.run || '')}"></div>
-              <div class="field"><label for="order-phone">Teléfono *</label><input id="order-phone" name="phone" type="tel" placeholder="+56987654321" required value="${escapeHtml(customer.phone || '')}"></div>
-              <div class="field"><label for="order-email">Correo electrónico *</label><input id="order-email" name="email" type="email" maxlength="255" placeholder="nombre@dominio.cl" required value="${escapeHtml(customer.email || '')}"></div>
-              <div class="field"><label for="order-address">Dirección de entrega *</label><input id="order-address" name="address" maxlength="255" required value="${escapeHtml(customer.address || '')}"></div>
+              <div class="field"><label for="order-fullname">Nombre completo *</label><input id="order-fullname" name="fullname" type="text" maxlength="255" required${productFieldError('fullname')} value="${escapeHtml(customer.name || '')}">${orderFieldErrors.fullname ? `<span class="field-error">${escapeHtml(orderFieldErrors.fullname)}</span>` : ''}</div>
+              <div class="field"><label for="order-run">RUN *</label><input id="order-run" name="run" maxlength="12" placeholder="12.345.678-K" required${productFieldError('run')} value="${escapeHtml(customer.run || '')}">${orderFieldErrors.run ? `<span class="field-error">${escapeHtml(orderFieldErrors.run)}</span>` : ''}</div>
+              <div class="field"><label for="order-phone">Teléfono *</label><input id="order-phone" name="phone" type="tel" maxlength="12" inputmode="tel" placeholder="+56987654321" required${productFieldError('phone')} value="${escapeHtml(customer.phone || '')}">${orderFieldErrors.phone ? `<span class="field-error">${escapeHtml(orderFieldErrors.phone)}</span>` : ''}</div>
+              <div class="field"><label for="order-email">Correo electrónico *</label><input id="order-email" name="email" type="email" maxlength="255" placeholder="nombre@dominio.cl" required${productFieldError('email')} value="${escapeHtml(customer.email || '')}">${orderFieldErrors.email ? `<span class="field-error">${escapeHtml(orderFieldErrors.email)}</span>` : ''}</div>
+              <div class="field"><label for="order-address">Dirección de entrega *</label><input id="order-address" name="address" maxlength="255" required${productFieldError('address')} value="${escapeHtml(customer.address || '')}">${orderFieldErrors.address ? `<span class="field-error">${escapeHtml(orderFieldErrors.address)}</span>` : ''}</div>
             </div>
           </section>
           <section class="panel" aria-labelledby="detail-title">
             <div class="panel-heading"><div><h2 id="detail-title">Detalle del pedido</h2><p class="muted">Solo puedes agregar productos habilitados con stock disponible.</p></div></div>
             <div class="table-tools"><button class="button button-secondary" type="button" data-action="add-order-row">+ Agregar fila</button><button class="button button-secondary" type="button" data-action="remove-order-row">Eliminar fila vacía</button></div>
-            ${products.some(productCanBeOrdered) ? `<div class="table-wrap"><table><thead><tr><th scope="col">Cantidad</th><th scope="col">Producto</th><th scope="col">Valor unitario</th><th scope="col">Valor venta</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No hay productos habilitados con stock. El administrador debe actualizar el inventario para recibir pedidos.</div>'}
-            <div class="total-line">Total: <span class="money" id="order-total">${money(orderTotal())}</span></div>
-            <div class="button-row"><button class="button" type="submit">${editing ? 'Guardar cambios' : 'Guardar pedido'}</button><button class="button button-secondary" type="button" data-action="cancel-order">Volver al listado</button><span class="muted">Los campos con * son obligatorios.</span></div>
+            ${products.some(productCanBeOrdered) ? `<div class="table-wrap${orderRows.length > 10 ? ' scroll-y' : ''}"><table><thead><tr><th scope="col">Cantidad</th><th scope="col">Producto</th><th scope="col">Valor unitario</th><th scope="col">Valor venta</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No hay productos habilitados con stock. El administrador debe actualizar el inventario para recibir pedidos.</div>'}
+            ${orderFieldErrors.detail ? `<p class="field-error" role="alert">${escapeHtml(orderFieldErrors.detail)}</p>` : ''}
+            <div class="total-line"><label for="order-total">Total:</label><input id="order-total" value="${money(orderTotal())}" readonly aria-label="Total del pedido"></div>
+            <div class="button-row"><button class="button" type="submit">${editing ? 'Guardar cambios' : 'Guardar pedido'}</button><button class="button button-secondary" type="button" data-action="clear-order">Borrar</button><button class="button button-secondary" type="button" data-action="cancel-order">Volver al listado</button><span class="muted">Los campos con * son obligatorios.</span></div>
           </section>
         </form>
       </section>`;
@@ -614,14 +654,18 @@
       const data = new FormData(event.target);
       const id = String(data.get('id') || '');
       const stock = Number(data.get('stock'));
-      const record = { id: id || `P${String(Date.now()).slice(-6)}`, name: String(data.get('name') || '').trim(), category: String(data.get('category') || ''), price: Number(data.get('price')), stock, enabled: data.get('enabled') === 'on' && stock > 0 };
+      const existing = products.find((item) => item.id === id);
+      const used = existing && productIsInOrders(id);
+      const record = { id: id || nextProductId(), name: String(data.get('name') || '').trim(), category: String(data.get('category') || ''), price: event.target.elements.price.disabled ? Number(existing?.price) : Number(data.get('price')), stock, enabled: stock > 0 && (used ? productCanBeOrdered(existing) : data.get('enabled') === 'true') };
       if (!record.name || !record.category || !Number.isInteger(record.price) || record.price < 1 || !Number.isInteger(record.stock) || record.stock < 0) return;
+      if (used && record.price !== existing.price) return;
       if (id) products = products.map((item) => item.id === id ? record : item);
       else products.unshift(record);
       saveProducts();
+      productNotice = id ? 'Producto actualizado correctamente.' : 'Producto registrado correctamente.';
+      editingProductId = null;
+      selectedProductId = null;
       render();
-      const feedback = document.querySelector('#product-feedback');
-      if (feedback) { feedback.hidden = false; feedback.textContent = id ? 'Producto actualizado correctamente.' : 'Producto registrado correctamente.'; }
       return;
     }
     if (event.target.id !== 'login-form') return;
@@ -631,16 +675,63 @@
 
   app.addEventListener('click', (event) => {
     const action = event.target.closest('[data-action]')?.dataset.action;
+    const productChoice = event.target.closest('[data-product-choice]');
+    if (productChoice) {
+      const index = Number(productChoice.dataset.rowIndex);
+      const product = products.find((item) => item.id === productChoice.dataset.productChoice && productCanBeOrdered(item));
+      if (!product || !orderRows[index]) return;
+      orderRows[index] = { ...orderRows[index], productId: product.id, search: product.name, unitPrice: Number(product.price) };
+      render();
+      return;
+    }
+    if (action === 'new-product') {
+      editingProductId = null;
+      selectedProductId = null;
+      productNotice = '';
+      render();
+      return;
+    }
+    if (action === 'edit-product') {
+      if (!selectedProductId) return;
+      editingProductId = selectedProductId;
+      productNotice = '';
+      render();
+      document.querySelector('#product-name')?.focus();
+      return;
+    }
+    if (action === 'delete-product') {
+      const item = products.find((product) => product.id === selectedProductId);
+      if (item && window.confirm(`¿Eliminar ${item.name} del catálogo?`)) {
+        products = products.filter((product) => product.id !== item.id);
+        selectedProductId = null;
+        editingProductId = null;
+        productNotice = 'Producto eliminado correctamente.';
+        saveProducts();
+        render();
+      }
+      return;
+    }
     if (action === 'add-order-row') {
-      orderRows.push({ productId: '', quantity: '', unitPrice: 0 });
+      orderRows.push({ productId: '', quantity: '', unitPrice: 0, search: '' });
       render();
       return;
     }
     if (action === 'remove-order-row') {
       const emptyIndex = orderRows.map((row) => !row.productId && row.quantity === '').lastIndexOf(true);
-      if (emptyIndex < 0) orderNotice = 'Solo puedes eliminar una fila vacía.';
+      if (orderRows.length <= 1) orderNotice = 'El pedido debe conservar al menos una fila.';
+      else if (emptyIndex < 0) orderNotice = 'Solo puedes eliminar una fila vacía.';
       else { orderRows.splice(emptyIndex, 1); orderNotice = ''; }
       render();
+      return;
+    }
+    if (action === 'clear-order') {
+      if (window.confirm('¿Borrar los datos del pedido que estás ingresando?')) {
+        orderRows = Array.from({ length: 5 }, () => ({ productId: '', quantity: '', unitPrice: 0, search: '' }));
+        orderDraft = {};
+        orderFieldErrors = {};
+        orderNotice = '';
+        render();
+      }
       return;
     }
     if (action === 'cancel-order') {
@@ -667,46 +758,16 @@
       }
       return;
     }
-    const editButton = event.target.closest('[data-edit-product]');
-    if (editButton) {
-      const item = products.find((product) => product.id === editButton.dataset.editProduct);
-      if (!item) return;
-      const form = document.querySelector('#product-form');
-      form.elements.id.value = item.id;
-      form.elements.name.value = item.name;
-      form.elements.category.value = item.category;
-      form.elements.price.value = item.price;
-      form.elements.stock.value = item.stock;
-      form.elements.enabled.checked = productCanBeOrdered(item);
-      document.querySelector('#product-form-title').textContent = `Editar producto ${item.id}`;
-      document.querySelector('#product-submit').textContent = 'Guardar cambios';
-      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      document.querySelector('#product-name').focus();
-      return;
-    }
-    const deleteButton = event.target.closest('[data-delete-product]');
-    if (deleteButton) {
-      const item = products.find((product) => product.id === deleteButton.dataset.deleteProduct);
-      if (item && window.confirm(`¿Eliminar ${item.name} del catálogo?`)) {
-        products = products.filter((product) => product.id !== item.id);
-        saveProducts();
-        render();
-      }
-      return;
-    }
-    if (event.target.closest('[data-action="reset-product"]')) {
-      window.setTimeout(() => {
-        const title = document.querySelector('#product-form-title');
-        if (title) title.textContent = 'Registrar producto';
-        const submit = document.querySelector('#product-submit');
-        if (submit) submit.textContent = 'Guardar producto';
-      }, 0);
-    }
   });
 
   app.addEventListener('change', (event) => {
     if (event.target.name === 'selected-order') {
       selectedOrderId = event.target.value;
+      render();
+      return;
+    }
+    if (event.target.name === 'selected-product') {
+      selectedProductId = event.target.value;
       render();
       return;
     }
@@ -743,6 +804,18 @@
     if (customerFields[event.target.name]) {
       if (!orderDraft) orderDraft = { ...(orders.find((item) => item.id === editingOrderId)?.customer || {}) };
       orderDraft[customerFields[event.target.name]] = event.target.value;
+      return;
+    }
+    if (event.target.name === 'productSearch') {
+      const rowElement = event.target.closest('[data-order-row]');
+      if (!rowElement) return;
+      const index = Number(rowElement.dataset.orderRow);
+      const query = event.target.value;
+      const existing = lineProduct(orderRows[index]);
+      orderRows[index] = { ...orderRows[index], search: query, ...(existing && existing.name !== query ? { productId: '', unitPrice: 0 } : {}) };
+      updateProductSearchResults(index);
+      event.target.setAttribute('aria-expanded', String(query.trim().length >= 3));
+      updateOrderRowDisplay(index);
       return;
     }
     if (event.target.name !== 'quantity') return;

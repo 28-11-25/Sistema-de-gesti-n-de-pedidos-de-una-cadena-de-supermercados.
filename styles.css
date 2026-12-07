@@ -98,7 +98,8 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--navy); v
 .product-results[hidden] { display: none; }
 .product-results p { margin: 0; padding: 10px; color: var(--muted); font-size: 13px; }
 .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.total-line { display: flex; justify-content: flex-end; margin: 16px 0; font-size: 21px; font-weight: 800; }
+.total-line { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin: 16px 0; font-size: 21px; font-weight: 800; }
+.total-line input { width: 190px !important; font-weight: 800; text-align: right; }
 .status { display: inline-flex; min-height: 27px; align-items: center; padding: 3px 10px; border-radius: 20px; color: #14532d; background: #dcfce7; font-size: 13px; font-weight: 700; }
 .status-off { color: #7a271a; background: #fee4e2; }
 .status-pending { color: #713f12; background: #fef3c7; }
